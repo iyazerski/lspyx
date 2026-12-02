@@ -155,3 +155,44 @@ fn usages_skip_same_named_text_in_other_files() {
     assert!(usages.starts_with("2 usages of helper"), "{usages}");
     assert!(!usages.contains("notes.py"), "{usages}");
 }
+
+#[test]
+fn monorepo_roots_hierarchical_symbols_and_implementations() {
+    let project = Project::new(&[
+        (
+            "packages/api/src/myapi/__init__.py",
+            "class Service:\n    def run(self, x: int) -> int:\n        return x + 1\n\n\nclass FastService(Service):\n    def run(self, x: int) -> int:\n        return x + 2\n",
+        ),
+        (
+            "app.py",
+            "from myapi import Service\n\n\ndef main(svc: Service) -> int:\n    return svc.run(1)\n",
+        ),
+    ]);
+
+    let goto = project.lspyx(&["goto", "app.py:4:15"]);
+    assert!(
+        goto.contains("packages/api/src/myapi/__init__.py:1:7"),
+        "{goto}"
+    );
+
+    let inspect = project.lspyx(&["inspect", "packages/api/src/myapi/__init__.py:2:9"]);
+    assert!(inspect.contains("Kind: method"), "{inspect}");
+
+    let outline = project.lspyx(&["outline", "packages/api/src/myapi/__init__.py"]);
+    assert!(outline.contains("- Service [class] @ 1:7"), "{outline}");
+    assert!(outline.contains("  - run [method] @ 2:9"), "{outline}");
+
+    let implementations = project.lspyx(&["goto", "app.py:5:16", "--kind", "implementation"]);
+    assert!(
+        implementations.contains("2 implementations for run"),
+        "{implementations}"
+    );
+    assert!(
+        implementations.contains("packages/api/src/myapi/__init__.py:2:9"),
+        "{implementations}"
+    );
+    assert!(
+        implementations.contains("packages/api/src/myapi/__init__.py:7:9"),
+        "{implementations}"
+    );
+}

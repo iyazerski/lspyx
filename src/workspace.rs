@@ -19,9 +19,15 @@ pub(crate) fn detect_workspace_root(file: Option<&Path>, cwd: &Path) -> PathBuf 
 
     seed.ancestors()
         .find(|candidate| {
-            ["pyproject.toml", ".git", "Cargo.toml", "package.json"]
-                .iter()
-                .any(|marker| candidate.join(marker).exists())
+            [
+                "pyproject.toml",
+                "ty.toml",
+                ".git",
+                "Cargo.toml",
+                "package.json",
+            ]
+            .iter()
+            .any(|marker| candidate.join(marker).exists())
         })
         .unwrap_or(seed)
         .to_path_buf()
@@ -96,12 +102,16 @@ fn locate_workspace_binary(
     which::which(name).context(missing_message)
 }
 
-pub(crate) fn ty_server_configuration(workspace_root: &Path) -> Result<Value> {
-    Ok(json!({
+pub(crate) fn ty_server_configuration(workspace_root: &Path) -> Result<Option<Value>> {
+    let roots = discover_ty_roots(workspace_root)?;
+    if roots.len() == 1 && roots[0] == "." {
+        return Ok(None);
+    }
+    Ok(Some(json!({
         "environment": {
-            "root": discover_ty_roots(workspace_root)?,
+            "root": roots,
         }
-    }))
+    })))
 }
 
 fn discover_ty_roots(workspace_root: &Path) -> Result<Vec<String>> {
@@ -232,13 +242,15 @@ mod tests {
     use super::{detect_workspace_root, discover_ty_roots};
 
     #[test]
-    fn workspace_root_prefers_pyproject() {
-        let base = TempDir::new().unwrap();
-        let nested = base.path().join("a").join("b").join("c");
-        fs::create_dir_all(&nested).unwrap();
-        fs::write(base.path().join("pyproject.toml"), "[project]\nname='x'\n").unwrap();
+    fn workspace_root_detects_pyproject_and_ty_toml() {
+        for marker in ["pyproject.toml", "ty.toml"] {
+            let base = TempDir::new().unwrap();
+            let nested = base.path().join("a").join("b").join("c");
+            fs::create_dir_all(&nested).unwrap();
+            fs::write(base.path().join(marker), "").unwrap();
 
-        assert_eq!(detect_workspace_root(None, &nested), base.path());
+            assert_eq!(detect_workspace_root(None, &nested), base.path());
+        }
     }
 
     #[test]

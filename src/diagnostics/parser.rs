@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
+use url::Url;
 
 use super::{
     DiagnosticFix, DiagnosticPosition, DiagnosticRecord, DiagnosticSource, compact_message,
@@ -62,97 +63,133 @@ pub(super) fn parse_ruff_output(
 }
 
 #[derive(Debug, Deserialize)]
-struct TyDiagnostic {
-    check_name: String,
-    description: String,
-    severity: Option<String>,
-    location: TyLocation,
+struct SarifReport {
+    #[serde(default)]
+    runs: Vec<SarifRun>,
 }
 
 #[derive(Debug, Deserialize)]
-struct TyLocation {
-    path: PathBuf,
-    positions: Option<TyPositions>,
-    lines: Option<TyLines>,
+struct SarifRun {
+    #[serde(default)]
+    results: Vec<SarifResult>,
 }
 
 #[derive(Debug, Deserialize)]
-struct TyPositions {
-    begin: TyPosition,
-    end: TyPosition,
+#[serde(rename_all = "camelCase")]
+struct SarifResult {
+    rule_id: Option<String>,
+    level: Option<String>,
+    message: SarifMessage,
+    #[serde(default)]
+    locations: Vec<SarifLocation>,
+    #[serde(default)]
+    fixes: Vec<SarifFix>,
 }
 
 #[derive(Debug, Deserialize)]
-struct TyPosition {
-    line: usize,
-    column: Option<usize>,
+struct SarifMessage {
+    text: String,
 }
 
 #[derive(Debug, Deserialize)]
-struct TyLines {
-    begin: usize,
-    end: Option<usize>,
+#[serde(rename_all = "camelCase")]
+struct SarifLocation {
+    physical_location: Option<SarifPhysicalLocation>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SarifPhysicalLocation {
+    artifact_location: Option<SarifArtifactLocation>,
+    region: Option<SarifRegion>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SarifArtifactLocation {
+    uri: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SarifRegion {
+    start_line: usize,
+    start_column: Option<usize>,
+    end_line: Option<usize>,
+    end_column: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SarifFix {
+    description: Option<SarifMessage>,
 }
 
 pub(super) fn parse_ty_output(
     bytes: &[u8],
     workspace_root: &Path,
 ) -> Result<Vec<DiagnosticRecord>> {
-    let diagnostics: Vec<TyDiagnostic> =
-        serde_json::from_slice(bytes).context("ty returned invalid GitLab JSON diagnostics")?;
+    let report: SarifReport =
+        serde_json::from_slice(bytes).context("ty returned invalid SARIF diagnostics")?;
 
-    Ok(diagnostics
+    report
+        .runs
         .into_iter()
-        .map(|diagnostic| {
-            let (start, end) = ty_range(&diagnostic.location);
-            let message = diagnostic
-                .description
-                .strip_prefix(&format!("{}: ", diagnostic.check_name))
-                .unwrap_or(&diagnostic.description);
-            DiagnosticRecord {
+        .flat_map(|run| run.results)
+        .map(|result| {
+            let physical = result
+                .locations
+                .first()
+                .and_then(|location| location.physical_location.as_ref());
+            let file = match physical.and_then(|location| location.artifact_location.as_ref()) {
+                Some(artifact) => sarif_artifact_path(workspace_root, &artifact.uri)?,
+                None => workspace_root.to_path_buf(),
+            };
+            let (start, end) = sarif_range(physical.and_then(|location| location.region.as_ref()));
+            let fix = result.fixes.into_iter().next().map(|fix| DiagnosticFix {
+                applicability: None,
+                message: fix
+                    .description
+                    .map(|description| compact_message(&description.text)),
+            });
+
+            Ok(DiagnosticRecord {
                 source: DiagnosticSource::Ty,
-                code: diagnostic.check_name,
-                severity: diagnostic.severity,
-                message: compact_message(message),
-                file: absolute_diagnostic_path(workspace_root, &diagnostic.location.path),
+                code: result.rule_id.unwrap_or_else(|| "unknown".to_string()),
+                severity: result.level,
+                message: compact_message(&result.message.text),
+                file,
                 start,
                 end,
-                fix: None,
-            }
+                fix,
+            })
         })
-        .collect())
+        .collect()
 }
 
-fn ty_range(location: &TyLocation) -> (DiagnosticPosition, DiagnosticPosition) {
-    if let Some(positions) = &location.positions {
-        return (
-            DiagnosticPosition {
-                line: positions.begin.line,
-                column: positions.begin.column.unwrap_or(1),
-            },
-            DiagnosticPosition {
-                line: positions.end.line,
-                column: positions.end.column.unwrap_or(1),
-            },
-        );
-    }
+fn sarif_range(region: Option<&SarifRegion>) -> (DiagnosticPosition, DiagnosticPosition) {
+    let Some(region) = region else {
+        let start = DiagnosticPosition { line: 1, column: 1 };
+        return (start, start);
+    };
+    let start = DiagnosticPosition {
+        line: region.start_line,
+        column: region.start_column.unwrap_or(1),
+    };
+    let end = DiagnosticPosition {
+        line: region.end_line.unwrap_or(start.line),
+        column: region.end_column.unwrap_or(start.column),
+    };
+    (start, end)
+}
 
-    let start_line = location.lines.as_ref().map_or(1, |lines| lines.begin);
-    let end_line = location
-        .lines
-        .as_ref()
-        .and_then(|lines| lines.end)
-        .unwrap_or(start_line);
-    (
-        DiagnosticPosition {
-            line: start_line,
-            column: 1,
-        },
-        DiagnosticPosition {
-            line: end_line,
-            column: 1,
-        },
-    )
+fn sarif_artifact_path(workspace_root: &Path, uri: &str) -> Result<PathBuf> {
+    if uri.starts_with("file://") {
+        Url::parse(uri)
+            .with_context(|| format!("failed to parse SARIF URI {uri}"))?
+            .to_file_path()
+            .map_err(|()| anyhow!("failed to convert SARIF URI {uri} to path"))
+    } else {
+        Ok(absolute_diagnostic_path(workspace_root, Path::new(uri)))
+    }
 }
 
 fn absolute_diagnostic_path(workspace_root: &Path, path: &Path) -> PathBuf {

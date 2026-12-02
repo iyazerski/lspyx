@@ -146,6 +146,7 @@ impl PersistentAdapter {
             GotoTarget::Definition => "textDocument/definition",
             GotoTarget::Declaration => "textDocument/declaration",
             GotoTarget::Type => "textDocument/typeDefinition",
+            GotoTarget::Implementation => "textDocument/implementation",
         };
         let params = self.position_params(position)?;
         self.locations(method, params)
@@ -204,6 +205,17 @@ impl PersistentAdapter {
         new_name: &str,
     ) -> Result<Vec<RenameEditRecord>> {
         let mut params = self.position_params(position)?;
+        let prepared = self
+            .session
+            .request("textDocument/prepareRename", params.clone())?;
+        if prepared.is_null() {
+            bail!(
+                "symbol at {}:{}:{} cannot be renamed",
+                position.file.display(),
+                position.line,
+                position.requested_column
+            );
+        }
         params["newName"] = json!(new_name);
         parse_workspace_edit(self.session.request("textDocument/rename", params)?)
     }

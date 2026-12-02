@@ -270,6 +270,7 @@ fn location_summary(
         Some(GotoTarget::Definition) => ("definition", "definitions"),
         Some(GotoTarget::Declaration) => ("declaration", "declarations"),
         Some(GotoTarget::Type) => ("type definition", "type definitions"),
+        Some(GotoTarget::Implementation) => ("implementation", "implementations"),
         None => ("usage", "usages"),
     };
     sentence(match (shown, target) {
@@ -331,8 +332,8 @@ fn push_outline_tree(lines: &mut Vec<String>, symbol: &DocumentSymbolNode, inden
         "  ".repeat(indent),
         symbol.name,
         symbol.kind,
-        symbol.range.start.line,
-        symbol.range.start.column
+        symbol.selection_range.start.line,
+        symbol.selection_range.start.column
     ));
     for child in &symbol.children {
         push_outline_tree(lines, child, indent + 1);

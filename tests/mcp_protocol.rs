@@ -11,7 +11,7 @@ use tempfile::TempDir;
 struct McpServer {
     child: Child,
     // Holds the daemon sockets and caches, so tests never touch the real home directory.
-    _home: TempDir,
+    home: TempDir,
     stdin: ChildStdin,
     responses: Receiver<String>,
     reader: Option<JoinHandle<()>>,
@@ -44,7 +44,7 @@ impl McpServer {
 
         Self {
             child,
-            _home: home,
+            home,
             stdin,
             responses,
             reader: Some(reader),
@@ -91,6 +91,14 @@ impl McpServer {
             "params": { "name": tool, "arguments": arguments },
         }));
         self.read_response()
+    }
+
+    fn stop_daemon(&self, workspace: &std::path::Path) {
+        let _ = Command::new(env!("CARGO_BIN_EXE_lspyx"))
+            .args(["daemon", "stop"])
+            .current_dir(workspace)
+            .env("HOME", self.home.path())
+            .output();
     }
 
     fn read_response(&self) -> Value {
@@ -214,7 +222,7 @@ fn mcp_diagnostics_report_findings_without_applying_configured_fixes() {
         "[tool.ruff]\nfix = true\n",
     )
     .unwrap();
-    let source = "import os\n\nx = 1\n";
+    let source = "import os\n\nx: int = 1  # ty: ignore[invalid-assignment]\n";
     fs::write(workspace.path().join("app.py"), source).unwrap();
     let mut server = McpServer::start();
     server.initialize();
@@ -224,15 +232,72 @@ fn mcp_diagnostics_report_findings_without_applying_configured_fixes() {
         json!({ "workspace": workspace.path(), "path": "app.py" }),
     );
 
-    let codes: Vec<&str> = response["result"]["structuredContent"]["diagnostics"]
+    let diagnostics = response["result"]["structuredContent"]["diagnostics"]
         .as_array()
-        .unwrap_or_else(|| panic!("diagnostics missing: {response}"))
+        .unwrap_or_else(|| panic!("diagnostics missing: {response}"));
+    let codes: Vec<&str> = diagnostics
         .iter()
         .filter_map(|diagnostic| diagnostic["code"].as_str())
         .collect();
     assert!(codes.contains(&"F401"), "{response}");
+    let ty_unused_ignore = diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic["source"] == "ty" && diagnostic["code"] == "unused-ignore-comment"
+        })
+        .unwrap_or_else(|| panic!("missing ty unused-ignore-comment diagnostic: {response}"));
+    assert_eq!(ty_unused_ignore["severity"], "warning");
+    assert!(ty_unused_ignore["fix"]["message"].is_string(), "{response}");
     assert_eq!(
         fs::read_to_string(workspace.path().join("app.py")).unwrap(),
         source
     );
+}
+
+#[test]
+fn mcp_explore_shows_implementations_and_rename_rejects_builtins() {
+    let workspace = TempDir::new().expect("failed to create workspace");
+    fs::write(workspace.path().join("ty.toml"), "").unwrap();
+    fs::write(
+        workspace.path().join("app.py"),
+        "class Base:\n    def run(self) -> int:\n        return 0\n\n\nclass Sub(Base):\n    def run(self) -> int:\n        return 1\n\n\ndef main(b: Base) -> int:\n    return b.run() + len('ok')\n",
+    )
+    .unwrap();
+    let mut server = McpServer::start();
+    server.initialize();
+
+    let explore = server.call_tool(
+        "explore",
+        json!({ "workspace": workspace.path(), "file": "app.py", "line": 12, "column": 14 }),
+    );
+    let explore_text = explore["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("missing explore text: {explore}"));
+    assert!(
+        explore_text.contains("## Implementations"),
+        "{explore_text}"
+    );
+    assert!(explore_text.contains("app.py:2:9"), "{explore_text}");
+    assert!(explore_text.contains("app.py:7:9"), "{explore_text}");
+
+    let rename_builtin = server.call_tool(
+        "rename",
+        json!({
+            "workspace": workspace.path(),
+            "file": "app.py",
+            "line": 12,
+            "column": 22,
+            "new_name": "length"
+        }),
+    );
+    assert_eq!(
+        rename_builtin["result"]["isError"], true,
+        "{rename_builtin}"
+    );
+    let rename_text = rename_builtin["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("missing rename error text: {rename_builtin}"));
+    assert!(rename_text.contains("cannot be renamed"), "{rename_text}");
+
+    server.stop_daemon(workspace.path());
 }
