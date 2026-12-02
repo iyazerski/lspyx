@@ -12,8 +12,7 @@ use crate::mcp;
 use crate::workspace::canonicalize_path;
 
 const DOCTOR_AFTER_HELP: &str = "Example:\n  lspyx doctor";
-const GOTO_AFTER_HELP: &str =
-    "Examples:\n  lspyx goto src/app.py:42:17\n  lspyx goto src/app.py:42:17 --kind type";
+const GOTO_AFTER_HELP: &str = "Examples:\n  lspyx goto src/app.py:42:17\n  lspyx goto src/app.py:42:17 --kind type\n  lspyx goto src/app.py:42:17 --kind implementation";
 const USAGES_AFTER_HELP: &str = "Examples:\n  lspyx usages src/app.py:42:17\n  lspyx usages src/app.py:42:17 --exclude-declaration";
 const FIND_SYMBOL_AFTER_HELP: &str =
     "Examples:\n  lspyx find-symbol User\n  lspyx find-symbol main --kind function --limit 5";
@@ -42,7 +41,7 @@ pub(crate) enum CommandKind {
     /// Check workspace resolution, adapter discovery, and daemon status.
     #[command(after_help = DOCTOR_AFTER_HELP)]
     Doctor(WorkspaceArgs),
-    /// Jump to the definition, declaration, or type of the symbol at a file position.
+    /// Jump to the definition, declaration, type, or implementations of the symbol at a file position.
     #[command(after_help = GOTO_AFTER_HELP)]
     Goto(GotoArgs),
     /// Find usages of the symbol at a file position.
@@ -202,4 +201,5 @@ pub(crate) enum GotoTarget {
     Definition,
     Declaration,
     Type,
+    Implementation,
 }

@@ -60,7 +60,13 @@ impl LspSession {
 
     fn initialize(&mut self, workspace_root: &Path) -> Result<()> {
         let workspace_uri = path_to_file_uri(workspace_root)?;
-        let ty_configuration = ty_server_configuration(workspace_root)?;
+        let mut initialization_options = json!({
+            "diagnosticMode": "off",
+            "logLevel": "error",
+        });
+        if let Some(ty_configuration) = ty_server_configuration(workspace_root)? {
+            initialization_options["configuration"] = ty_configuration;
+        }
         let response = self.request(
             "initialize",
             json!({
@@ -70,14 +76,14 @@ impl LspSession {
                     "version": env!("CARGO_PKG_VERSION"),
                 },
                 "rootUri": workspace_uri,
-                "capabilities": {},
-                "initializationOptions": {
-                    "settings": {
-                        "ty": {
-                            "configuration": ty_configuration,
+                "capabilities": {
+                    "textDocument": {
+                        "documentSymbol": {
+                            "hierarchicalDocumentSymbolSupport": true,
                         }
                     }
                 },
+                "initializationOptions": initialization_options,
                 "workspaceFolders": [
                     {
                         "uri": workspace_uri,
@@ -96,16 +102,6 @@ impl LspSession {
         }
 
         self.notify("initialized", json!({}))?;
-        self.notify(
-            "workspace/didChangeConfiguration",
-            json!({
-                "settings": {
-                    "ty": {
-                        "configuration": ty_configuration,
-                    }
-                }
-            }),
-        )?;
         Ok(())
     }
 

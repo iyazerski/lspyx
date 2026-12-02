@@ -255,7 +255,7 @@ fn execute_ty(
         .arg("--project")
         .arg(workspace_root)
         .arg("--output-format")
-        .arg("gitlab")
+        .arg("sarif")
         .arg("--no-progress")
         .arg("--color")
         .arg("never")
@@ -409,18 +409,31 @@ mod tests {
     }
 
     #[test]
-    fn parses_ty_gitlab_diagnostics() {
+    fn parses_ty_sarif_diagnostics() {
         let diagnostics = parse_ty_output(
-            br#"[{"check_name":"invalid-return-type","description":"invalid-return-type: Return type does not match","severity":"major","fingerprint":"abc","location":{"path":"src/app.py","positions":{"begin":{"line":3,"column":12},"end":{"line":3,"column":19}}}}]"#,
+            br#"{"runs":[{"results":[{"ruleId":"invalid-explicit-return","level":"error","message":{"text":"Return type does not match"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"file:///repo/src/app.py"},"region":{"startLine":3,"startColumn":12,"endLine":3,"endColumn":19}}}]},{"ruleId":"unused-ignore-comment","level":"warning","message":{"text":"Unused ignore directive"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/app.py"},"region":{"startLine":5,"startColumn":1}}}],"fixes":[{"description":{"text":"Remove the unused suppression comment"}}]}]}]}"#,
             Path::new("/repo"),
         )
         .unwrap();
 
-        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics.len(), 2);
         assert_eq!(diagnostics[0].source, DiagnosticSource::Ty);
+        assert_eq!(diagnostics[0].code, "invalid-explicit-return");
+        assert_eq!(diagnostics[0].severity.as_deref(), Some("error"));
         assert_eq!(diagnostics[0].file, Path::new("/repo/src/app.py"));
         assert_eq!(diagnostics[0].message, "Return type does not match");
         assert_eq!(diagnostics[0].end.column, 19);
+        assert_eq!(diagnostics[0].fix, None);
+
+        assert_eq!(diagnostics[1].severity.as_deref(), Some("warning"));
+        assert_eq!(diagnostics[1].file, Path::new("/repo/src/app.py"));
+        assert_eq!(
+            diagnostics[1]
+                .fix
+                .as_ref()
+                .and_then(|fix| fix.message.as_deref()),
+            Some("Remove the unused suppression comment")
+        );
     }
 
     #[test]

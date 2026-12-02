@@ -325,10 +325,13 @@ pub(crate) fn find_document_symbol(
     symbols: &[DocumentSymbolNode],
     position: PositionRecord,
 ) -> Option<&DocumentSymbolNode> {
-    let symbol = symbols
-        .iter()
-        .find(|symbol| symbol.selection_range.contains(position))?;
-    find_document_symbol(&symbol.children, position).or(Some(symbol))
+    symbols.iter().find_map(|symbol| {
+        if !symbol.range.contains(position) {
+            return None;
+        }
+        find_document_symbol(&symbol.children, position)
+            .or_else(|| symbol.selection_range.contains(position).then_some(symbol))
+    })
 }
 
 fn is_symbol_char(value: char) -> bool {

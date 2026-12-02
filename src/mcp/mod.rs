@@ -62,7 +62,7 @@ impl ServerHandler for LspyxMcp {
 #[tool_router]
 impl LspyxMcp {
     #[tool(
-        description = "Navigate and understand Python code. Use query + workspace to find symbols, file alone to outline it, or file + line + column to inspect a symbol with its definition and usages. Use limit to keep results focused."
+        description = "Navigate and understand Python code. Use query + workspace to find symbols, file alone to outline it, or file + line + column to inspect a symbol with its definition, implementations, and usages. Use limit to keep results focused."
     )]
     fn explore(
         &self,

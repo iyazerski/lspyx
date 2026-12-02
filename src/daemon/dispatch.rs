@@ -6,7 +6,7 @@ use serde_json::json;
 use super::adapter::PersistentAdapter;
 use super::{DaemonReply, DaemonRequest, Declaration};
 use crate::cli::GotoTarget;
-use crate::lsp::model::{OutlineDepth, RenameOutput, ResolvedPosition};
+use crate::lsp::model::{LocationRecord, OutlineDepth, RenameOutput, ResolvedPosition};
 use crate::lsp::parse::{build_symbol_hierarchy, prune_outline_depth};
 use crate::lsp::rename::build_rename_diff;
 use crate::render::{
@@ -118,6 +118,7 @@ fn explore(
     }
 
     let definitions = adapter.goto_locations(position, GotoTarget::Definition)?;
+    let implementations = adapter.goto_locations(position, GotoTarget::Implementation)?;
     let usages = adapter.reference_locations(position, Declaration::Include)?;
     let definition_text = render_location_output(
         workspace_root,
@@ -127,11 +128,27 @@ fn explore(
         limit,
     );
     let usages_text = render_location_output(workspace_root, position, None, &usages, limit);
-    Ok(render_position_bundle(&[
-        ("Inspect", inspect_text),
-        ("Definition", definition_text),
-        ("Usages", usages_text),
-    ]))
+    let mut sections = vec![("Inspect", inspect_text), ("Definition", definition_text)];
+    if !implementations.is_empty() && !same_locations(&definitions, &implementations) {
+        let implementation_text = render_location_output(
+            workspace_root,
+            position,
+            Some(GotoTarget::Implementation),
+            &implementations,
+            limit,
+        );
+        sections.push(("Implementations", implementation_text));
+    }
+    sections.push(("Usages", usages_text));
+    Ok(render_position_bundle(&sections))
+}
+
+fn same_locations(left: &[LocationRecord], right: &[LocationRecord]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|(a, b)| a.file == b.file && a.range == b.range)
 }
 
 fn rename(

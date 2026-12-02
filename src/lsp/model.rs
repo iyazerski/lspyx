@@ -113,7 +113,7 @@ pub(crate) struct PositionRecord {
     pub(crate) column: usize,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RangeRecord {
     pub(crate) start: PositionRecord,
     pub(crate) end: PositionRecord,
